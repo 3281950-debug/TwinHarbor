@@ -34,91 +34,212 @@ extension Verdict {
 struct Results: View {
   @ObservedObject var s: Session
   let report: Report
-  @LocalState private var visible: [Entry] = []
   private let order: [Verdict] = [.missing, .changed, .extra, .issue, .identical]
+
   var body: some View {
+    let rows = s.displayedEntries
     VStack(spacing: 0) {
-      HStack(spacing: 6) {
-        chip(nil, report.entries.count)
-        ForEach(order, id: \.self) { chip($0, report.count($0)) }
-        Spacer(minLength: 0)
-      }.padding(.horizontal, 14).padding(.vertical, 12)
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 5) {
+          scopeChip(.all, title: tr("全部", "All"), count: report.entries.count)
+          differencesChip(count: report.differenceCount)
+          Divider().frame(height: 16).padding(.horizontal, 2)
+          ForEach(order, id: \.self) { verdict in
+            scopeChip(
+              .verdict(verdict), title: verdict.title, count: report.count(verdict),
+              dotColor: verdict.tint)
+          }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+      }
       Divider()
+      if s.activeFilter.isActive {
+        filterStatusBar
+        Divider()
+      }
       HStack(spacing: 8) {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField(tr("搜索相对路径", "Search paths"), text: $s.query).textFieldStyle(.plain)
+        TextField(
+          s.scope == .differences
+            ? tr("在差异清单中搜索相对路径", "Search paths in differences")
+            : tr("搜索相对路径", "Search paths"),
+          text: $s.query
+        )
+        .textFieldStyle(.plain)
         if !s.query.isEmpty {
           Button {
             s.query = ""
           } label: {
             Image(systemName: "xmark.circle.fill")
-          }.buttonStyle(.plain)
+          }
+          .buttonStyle(.plain)
+          .help(tr("清除搜索", "Clear search"))
         }
         Text(tr("原件", "Source")).frame(width: 85, alignment: .trailing)
         Text(tr("备份", "Backup")).frame(width: 85, alignment: .trailing)
         Text(tr("状态", "Status")).frame(width: 125, alignment: .center)
-      }.foregroundStyle(.secondary).padding(.horizontal, 20).frame(height: 37)
-        .background(.primary.opacity(0.03))
+      }
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 20)
+      .frame(height: 37)
+      .background(.primary.opacity(0.03))
       Divider()
-      if visible.isEmpty {
-        Text(
-          report.entries.isEmpty
-            ? tr("未发现可核验的文件，请检查隐藏项目设置。", "No files found. Check the hidden items option.")
-            : tr("没有符合条件的文件", "No matching files")
-        )
-        .foregroundStyle(.secondary).frame(maxHeight: .infinity)
+      if report.entries.isEmpty {
+        Text(tr("未发现可核验的文件，请检查隐藏项目设置。", "No files found. Check the hidden items option."))
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if s.filtering && rows.isEmpty {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text(tr("正在筛选…", "Filtering…")).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if rows.isEmpty {
+        emptyFilteredState
       } else {
         ScrollView {
           LazyVStack(spacing: 0) {
-            ForEach(visible, id: \.path) { item in
+            ForEach(rows, id: \.path) { item in
               ResultRow(item: item, source: s.source, backup: s.backup, selection: $s.detail)
             }
           }
         }
       }
     }
-    .task(id: FilterKey(verdict: s.filter, text: s.query, completed: report.completed)) {
-      let query = s.query
-      let verdict = s.filter
-      let all = report.entries
-      if query.isEmpty && verdict == nil {
-        visible = all
-        return
+  }
+
+  private var filterStatusBar: some View {
+    HStack(spacing: 10) {
+      if s.filtering || !s.hasCurrentVisibleSnapshot {
+        ProgressView().controlSize(.mini)
+        Text(tr("正在筛选…", "Filtering…")).font(.callout).foregroundStyle(.secondary)
+      } else {
+        Image(systemName: "line.3.horizontal.decrease.circle.fill")
+          .foregroundStyle(teal)
+          .font(.callout)
+        Text(visibleCountSummary)
+          .font(.callout)
+          .monospacedDigit()
+          .foregroundStyle(.primary)
       }
-      if !query.isEmpty { try? await Task.sleep(for: .milliseconds(130)) }
-      guard !Task.isCancelled else { return }
-      let rows = await Task.detached {
-        all.filter {
-          (verdict == nil || verdict == $0.verdict)
-            && (query.isEmpty || $0.path.localizedCaseInsensitiveContains(query))
-        }
-      }.value
-      if !Task.isCancelled { visible = rows }
+      Spacer(minLength: 8)
+      Button {
+        s.saveVisibleCSV()
+      } label: {
+        Label(tr("导出可见 CSV", "Export visible CSV"), systemImage: "square.and.arrow.up")
+      }
+      .controlSize(.small)
+      .disabled(!s.canExportVisibleCSV)
+      Button(tr("清除筛选", "Clear filters")) {
+        s.clearFilters()
+      }
+      .controlSize(.small)
     }
+    .padding(.horizontal, 16)
+    .frame(height: 36)
+    .background(teal.opacity(0.06))
   }
 
-  private struct FilterKey: Equatable {
-    let verdict: Verdict?
-    let text: String
-    let completed: Date
+  private var visibleCountSummary: String {
+    let visible = s.currentVisibleCount.formatted()
+    let total = report.entries.count.formatted()
+    if s.scope == .differences {
+      return tr("差异清单 · 显示 \(visible) / \(total) 项", "Differences · Showing \(visible) of \(total)")
+    }
+    return tr("显示 \(visible) / \(total) 项", "Showing \(visible) of \(total)")
   }
 
-  func chip(_ verdict: Verdict?, _ count: Int) -> some View {
-    let selected = s.filter == verdict
+  private var emptyFilteredState: some View {
+    VStack(spacing: 10) {
+      if s.scope == .differences && s.activeFilter.normalizedQuery.isEmpty
+        && report.differenceCount == 0
+      {
+        Image(systemName: "checkmark.seal.fill")
+          .font(.system(size: 28))
+          .foregroundStyle(teal)
+        Text(tr("所有文件完全一致，没有差异项目。", "All files are identical — no differences found."))
+          .foregroundStyle(.secondary)
+        Button(tr("查看全部", "Show all")) {
+          s.clearFilters()
+        }
+        .controlSize(.small)
+      } else {
+        Text(tr("没有符合条件的文件", "No matching files"))
+          .foregroundStyle(.secondary)
+        Button(tr("清除筛选", "Clear filters")) {
+          s.clearFilters()
+        }
+        .controlSize(.small)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func differencesChip(count: Int) -> some View {
+    let selected = s.scope == .differences
     return Button {
-      s.filter = verdict
-      s.detail = nil
+      s.scope = .differences
     } label: {
       HStack(spacing: 5) {
-        if let verdict {
-          Circle().fill(verdict.tint).frame(width: 7, height: 7)
-        }
-        Text(verdict?.title ?? tr("全部", "All"))
+        Image(
+          systemName: selected
+            ? "line.3.horizontal.decrease.circle.fill"
+            : "line.3.horizontal.decrease.circle"
+        )
+        .foregroundStyle(count > 0 || selected ? .orange : .secondary)
+        .font(.callout)
+        Text(tr("差异清单", "Differences"))
         Text(count.formatted()).fontWeight(.semibold).monospacedDigit()
-      }.font(.callout).padding(.horizontal, 10).padding(.vertical, 7)
-        .background(selected ? teal.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+      }
+      .font(.callout)
+      .padding(.horizontal, 9)
+      .padding(.vertical, 6)
+      .background(selected ? teal.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
+      .overlay(
+        RoundedRectangle(cornerRadius: 8)
+          .stroke(selected ? teal.opacity(0.35) : .clear, lineWidth: 1)
+      )
+      .contentShape(Rectangle())
+      .fixedSize(horizontal: true, vertical: false)
+    }
+    .buttonStyle(.plain)
+    .help(
+      tr(
+        "只看所有非一致项目（缺失、内容不同、多出、无法核验）",
+        "Show all non-identical items (missing, changed, extra, unverified)"
+      )
+    )
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func scopeChip(
+    _ scope: VerdictFilter, title: String, count: Int, dotColor: Color? = nil
+  ) -> some View {
+    let selected = s.scope == scope
+    return Button {
+      s.scope = scope
+    } label: {
+      HStack(spacing: 5) {
+        if let dotColor {
+          Circle().fill(dotColor).frame(width: 7, height: 7)
+        }
+        Text(title)
+        Text(count.formatted()).fontWeight(.semibold).monospacedDigit()
+      }
+      .font(.callout)
+      .padding(.horizontal, 9)
+      .padding(.vertical, 6)
+      .background(selected ? teal.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
+      .overlay(
+        RoundedRectangle(cornerRadius: 8)
+          .stroke(selected ? teal.opacity(0.35) : .clear, lineWidth: 1)
+      )
+      .contentShape(Rectangle())
+      .fixedSize(horizontal: true, vertical: false)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 

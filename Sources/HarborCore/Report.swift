@@ -19,6 +19,26 @@ public struct Report: Codable, Sendable {
 
   public func count(_ verdict: Verdict) -> Int { counts[verdict.rawValue] ?? 0 }
 
+  /// Total count of all non-identical entries (`missing`, `extra`, `changed`, `issue`).
+  public var differenceCount: Int { entries.count - count(.identical) }
+
+  /// Count of entries matching a given verdict scope.
+  public func count(_ scope: VerdictFilter) -> Int {
+    switch scope {
+    case .all:
+      return entries.count
+    case .differences:
+      return differenceCount
+    case .verdict(let verdict):
+      return count(verdict)
+    }
+  }
+
+  /// Returns entries matching `filter` while preserving deterministic order.
+  public func filtered(by filter: EntryFilter) -> [Entry] {
+    filter.apply(to: entries)
+  }
+
   public var exitCode: Int32 {
     if count(.issue) > 0 { return 2 }
     if entries.isEmpty { return 3 }
@@ -32,8 +52,18 @@ public struct Report: Codable, Sendable {
     return try encoder.encode(self)
   }
 
-  // Preserve the original path in JSON. Quote and neutralize spreadsheet formulas in CSV.
+  /// Exports all entries in this report to formula-safe UTF-8 BOM CSV.
   public func csv() -> Data {
+    Self.csv(for: entries)
+  }
+
+  /// Exports only entries matching `filter` to formula-safe UTF-8 BOM CSV.
+  public func csv(filteredBy filter: EntryFilter) -> Data {
+    Self.csv(for: filtered(by: filter))
+  }
+
+  // Preserve the original path in JSON. Quote and neutralize spreadsheet formulas in CSV.
+  public static func csv(for entries: [Entry]) -> Data {
     func cell(_ value: String) -> String {
       let first = value.trimmingCharacters(in: .whitespacesAndNewlines).first
       let guardPrefix =

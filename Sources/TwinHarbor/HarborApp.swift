@@ -68,12 +68,29 @@ struct Dashboard: View {
           Button(tr("试用示例", "Try sample")) { s.example() }
         }
         Menu {
-          Button("JSON") { s.save(csv: false) }
-          Button("CSV") { s.save(csv: true) }
+          Button {
+            s.saveVisibleCSV()
+          } label: {
+            if s.activeFilter.isActive && s.hasCurrentVisibleSnapshot {
+              Text(
+                tr(
+                  "导出当前可见 (CSV，\(s.currentVisibleCount.formatted()) 项)",
+                  "Export visible (CSV, \(s.currentVisibleCount.formatted()))"
+                ))
+            } else {
+              Text(tr("导出当前可见 (CSV)", "Export visible (CSV)"))
+            }
+          }
+          .disabled(!s.canExportVisibleCSV)
+          Divider()
+          Button(tr("导出完整报告 (JSON)", "Export full report (JSON)")) { s.saveFull(csv: false) }
+            .disabled(!s.canExportFullJSON)
+          Button(tr("导出完整报告 (CSV)", "Export full report (CSV)")) { s.saveFull(csv: true) }
+            .disabled(!s.canExportFullCSV)
         } label: {
-          Label(tr("导出完整报告", "Export full report"), systemImage: "square.and.arrow.up")
+          Label(tr("导出", "Export"), systemImage: "square.and.arrow.up")
         }
-        .fixedSize().disabled(s.report == nil)
+        .fixedSize().disabled(!s.canExportFullJSON)
       }
       HStack(spacing: 12) {
         FolderCard(s: s, left: true)

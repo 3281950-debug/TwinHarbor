@@ -13,8 +13,8 @@
 1. 将原件文件夹拖到左侧、备份文件夹拖到右侧，或点选文件夹。也可以先点「试用示例」，用临时生成的文件体验核验流程。
 2. 默认跳过隐藏项目。需要核验点文件、隐藏目录或设置了隐藏标记的文件时，勾选「包含隐藏项目」。
 3. 按 ⌘R 开始核验。核验时保持两个目录不变。核验可取消，取消后不会显示部分结果。
-4. 点状态筛选，再搜索相对路径。展开一行可查看摘要、问题说明，或在访达中定位文件。
-5. 导出完整 JSON 或 CSV 报告到核验目录以外。筛选只影响显示。报告含相对路径和文件摘要，分享前请检查文件名。CSV 会处理可能被表格软件解释为公式的文本，保留原始路径请用 JSON。
+4. 点「差异清单」可一键只看所有非一致项目（备份缺失、内容不同、备份多出、无法核验），或按单个状态筛选，并可叠加搜索相对路径。筛选后会显示当前可见数量，点「清除筛选」一键恢复全部结果。展开一行可查看摘要、问题说明，或在访达中定位文件。
+5. 点「导出」可将当前可见结果导出为 CSV（筛选条中也提供「导出可见 CSV」快捷入口；当前无可见结果或正在筛选时会禁用导出，避免导出空表或过时结果），同时保留导出完整 JSON 或 CSV 报告到核验目录以外。报告含相对路径和文件摘要，分享前请检查文件名。CSV 会处理可能被表格软件解释为公式的文本，保留原始路径请用 JSON。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -61,7 +61,9 @@ dist/TwinHarbor.app/Contents/MacOS/TwinHarbor verify --hidden "/Volumes/Card" "/
 
 ## English
 
-TwinHarbor checks a local copy against its original folder. [Build the app](#build) on macOS 14+ with a Swift 6 toolchain. The build is ad hoc signed for local use and has no third-party dependencies. Try the built-in sample or drop two separate folders into the window. Press ⌘R, filter by verdict, and expand any row to inspect the digests. Pick **Export full report** to save every result outside the input folders.
+TwinHarbor checks a local copy against its original folder. [Build the app](#build) on macOS 14+ with a Swift 6 toolchain. The build is ad hoc signed for local use and has no third-party dependencies. Try the built-in sample or drop two separate folders into the window. Press ⌘R to verify.
+
+Click **Differences** to view every non-identical item (missing, changed, extra, and unverified) in one click, or pick an individual verdict, and stack relative-path search on top. When filtered, TwinHarbor shows the current visible count and provides a one-click **Clear filters** button. Expand any row to inspect digests, issue details, or reveal files in Finder. Use **Export** (or **Export visible CSV** in the filter bar) to save the currently visible rows as formula-safe CSV, or save the full report as JSON or CSV outside both input folders. Empty CSV exports and exports during active filtering or stale states are disabled automatically.
 
 The verifier uses case-sensitive relative paths and streams matching-size files through CryptoKit SHA-256. Hidden items are excluded by default. The engine reads regular file contents only. It reports symbolic links inside the trees, special files and read failures as issues. A different size is enough to classify a file as changed. Empty folders, resource forks, extended attributes, metadata and hard-link relationships are outside its scope.
 
@@ -74,7 +76,7 @@ The [CLI](#cli) writes a versioned JSON report to stdout with an ISO 8601 comple
 ```sh
 swift test --disable-xctest
 bash Scripts/build.sh
-python3 Scripts/check.py --files 10000 --mib 1024
+python3 Scripts/check.py --files 25000 --mib 1024
 ```
 
 The Python 3 integration check uses disposable directories, compares each expected verdict, checks file contents and modification times before and after verification, and exercises a last-byte difference in two sparse files. Adjust the file count and MiB values for smaller runs.
