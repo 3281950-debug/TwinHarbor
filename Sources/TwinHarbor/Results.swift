@@ -34,20 +34,55 @@ extension Verdict {
 struct Results: View {
   @ObservedObject var s: Session
   let report: Report
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Namespace private var filterNamespace
   private let order: [Verdict] = [.missing, .changed, .extra, .issue, .identical]
 
   var body: some View {
     let rows = s.displayedEntries
     VStack(spacing: 0) {
+      // Single-layer restrained Liquid Glass selection pill over the solid header bar
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 5) {
-          scopeChip(.all, title: tr("全部", "All"), count: report.entries.count)
-          differencesChip(count: report.differenceCount)
-          Divider().frame(height: 16).padding(.horizontal, 2)
-          ForEach(order, id: \.self) { verdict in
-            scopeChip(
-              .verdict(verdict), title: verdict.title, count: report.count(verdict),
-              dotColor: verdict.tint)
+        AdaptiveGlassGroup(spacing: 6) {
+          HStack(spacing: 5) {
+            FilterChip(
+              title: tr("全部", "All"),
+              count: report.entries.count,
+              selected: s.scope == .all,
+              tint: teal,
+              namespace: filterNamespace,
+              action: { selectScope(.all) }
+            )
+            FilterChip(
+              title: tr("差异清单", "Differences"),
+              count: report.differenceCount,
+              selected: s.scope == .differences,
+              tint: .orange,
+              systemImage: s.scope == .differences
+                ? "line.3.horizontal.decrease.circle.fill"
+                : "line.3.horizontal.decrease.circle",
+              iconTint: report.differenceCount > 0 || s.scope == .differences
+                ? .orange : .secondary,
+              namespace: filterNamespace,
+              helpText: tr(
+                "只看所有非一致项目（缺失、内容不同、多出、无法核验）",
+                "Show all non-identical items (missing, changed, extra, unverified)"
+              ),
+              action: { selectScope(.differences) }
+            )
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            ForEach(order, id: \.self) { verdict in
+              FilterChip(
+                title: verdict.title,
+                count: report.count(verdict),
+                selected: s.scope == .verdict(verdict),
+                tint: verdict.tint,
+                dotColor: verdict.tint,
+                namespace: filterNamespace,
+                action: { selectScope(.verdict(verdict)) }
+              )
+            }
           }
         }
         .padding(.horizontal, 14)
@@ -75,6 +110,7 @@ struct Results: View {
           }
           .buttonStyle(.plain)
           .help(tr("清除搜索", "Clear search"))
+          .accessibilityLabel(tr("清除搜索", "Clear search"))
         }
         Text(tr("原件", "Source")).frame(width: 85, alignment: .trailing)
         Text(tr("备份", "Backup")).frame(width: 85, alignment: .trailing)
@@ -109,6 +145,17 @@ struct Results: View {
     }
   }
 
+  private func selectScope(_ newScope: VerdictFilter) {
+    guard s.scope != newScope else { return }
+    if reduceMotion {
+      s.scope = newScope
+    } else {
+      withAnimation(.snappy(duration: 0.22)) {
+        s.scope = newScope
+      }
+    }
+  }
+
   private var filterStatusBar: some View {
     HStack(spacing: 10) {
       if s.filtering || !s.hasCurrentVisibleSnapshot {
@@ -116,7 +163,7 @@ struct Results: View {
         Text(tr("正在筛选…", "Filtering…")).font(.callout).foregroundStyle(.secondary)
       } else {
         Image(systemName: "line.3.horizontal.decrease.circle.fill")
-          .foregroundStyle(teal)
+          .foregroundStyle(s.scope == .differences ? .orange : teal)
           .font(.callout)
         Text(visibleCountSummary)
           .font(.callout)
@@ -124,21 +171,34 @@ struct Results: View {
           .foregroundStyle(.primary)
       }
       Spacer(minLength: 8)
-      Button {
-        s.saveVisibleCSV()
-      } label: {
-        Label(tr("导出可见 CSV", "Export visible CSV"), systemImage: "square.and.arrow.up")
+      AdaptiveGlassGroup(spacing: 8) {
+        HStack(spacing: 8) {
+          Button {
+            s.saveVisibleCSV()
+          } label: {
+            Label(tr("导出可见 CSV", "Export visible CSV"), systemImage: "square.and.arrow.up")
+          }
+          .harborGlassButton()
+          .controlSize(.small)
+          .disabled(!s.canExportVisibleCSV)
+
+          Button(tr("清除筛选", "Clear filters")) {
+            if reduceMotion {
+              s.clearFilters()
+            } else {
+              withAnimation(.snappy(duration: 0.20)) {
+                s.clearFilters()
+              }
+            }
+          }
+          .harborGlassButton()
+          .controlSize(.small)
+        }
       }
-      .controlSize(.small)
-      .disabled(!s.canExportVisibleCSV)
-      Button(tr("清除筛选", "Clear filters")) {
-        s.clearFilters()
-      }
-      .controlSize(.small)
     }
     .padding(.horizontal, 16)
-    .frame(height: 36)
-    .background(teal.opacity(0.06))
+    .frame(height: 38)
+    .background(teal.opacity(reduceTransparency ? 0.11 : 0.065))
   }
 
   private var visibleCountSummary: String {
@@ -163,6 +223,7 @@ struct Results: View {
         Button(tr("查看全部", "Show all")) {
           s.clearFilters()
         }
+        .harborGlassButton()
         .controlSize(.small)
       } else {
         Text(tr("没有符合条件的文件", "No matching files"))
@@ -170,75 +231,59 @@ struct Results: View {
         Button(tr("清除筛选", "Clear filters")) {
           s.clearFilters()
         }
+        .harborGlassButton()
         .controlSize(.small)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
+}
 
-  private func differencesChip(count: Int) -> some View {
-    let selected = s.scope == .differences
-    return Button {
-      s.scope = .differences
-    } label: {
-      HStack(spacing: 5) {
-        Image(
-          systemName: selected
-            ? "line.3.horizontal.decrease.circle.fill"
-            : "line.3.horizontal.decrease.circle"
-        )
-        .foregroundStyle(count > 0 || selected ? .orange : .secondary)
-        .font(.callout)
-        Text(tr("差异清单", "Differences"))
-        Text(count.formatted()).fontWeight(.semibold).monospacedDigit()
-      }
-      .font(.callout)
-      .padding(.horizontal, 9)
-      .padding(.vertical, 6)
-      .background(selected ? teal.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
-      .overlay(
-        RoundedRectangle(cornerRadius: 8)
-          .stroke(selected ? teal.opacity(0.35) : .clear, lineWidth: 1)
-      )
-      .contentShape(Rectangle())
-      .fixedSize(horizontal: true, vertical: false)
-    }
-    .buttonStyle(.plain)
-    .help(
-      tr(
-        "只看所有非一致项目（缺失、内容不同、多出、无法核验）",
-        "Show all non-identical items (missing, changed, extra, unverified)"
-      )
-    )
-    .accessibilityAddTraits(selected ? .isSelected : [])
-  }
+private struct FilterChip: View {
+  let title: String
+  let count: Int
+  let selected: Bool
+  let tint: Color
+  var dotColor: Color? = nil
+  var systemImage: String? = nil
+  var iconTint: Color? = nil
+  let namespace: Namespace.ID
+  var helpText: String? = nil
+  let action: () -> Void
 
-  private func scopeChip(
-    _ scope: VerdictFilter, title: String, count: Int, dotColor: Color? = nil
-  ) -> some View {
-    let selected = s.scope == scope
-    return Button {
-      s.scope = scope
-    } label: {
+  @LocalState private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
       HStack(spacing: 5) {
-        if let dotColor {
+        if let systemImage {
+          Image(systemName: systemImage)
+            .foregroundStyle(iconTint ?? tint)
+            .font(.callout)
+        } else if let dotColor {
           Circle().fill(dotColor).frame(width: 7, height: 7)
         }
         Text(title)
-        Text(count.formatted()).fontWeight(.semibold).monospacedDigit()
+          .fontWeight(selected ? .medium : .regular)
+        Text(count.formatted())
+          .fontWeight(.semibold)
+          .monospacedDigit()
       }
       .font(.callout)
-      .padding(.horizontal, 9)
+      .padding(.horizontal, 10)
       .padding(.vertical, 6)
-      .background(selected ? teal.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
-      .overlay(
-        RoundedRectangle(cornerRadius: 8)
-          .stroke(selected ? teal.opacity(0.35) : .clear, lineWidth: 1)
-      )
-      .contentShape(Rectangle())
+      .contentShape(Capsule())
       .fixedSize(horizontal: true, vertical: false)
     }
     .buttonStyle(.plain)
+    .harborFilterSelection(
+      selected: selected,
+      hovering: hovering,
+      tint: tint,
+      namespace: namespace
+    )
+    .onHover { hovering = $0 }
+    .help(helpText ?? title)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
